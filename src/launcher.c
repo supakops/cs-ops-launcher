@@ -42,7 +42,7 @@
 #include <wchar.h>
 #include <stdarg.h>
 
-#define LAUNCHER_VERSION L"1.6.0"
+#define LAUNCHER_VERSION L"1.6.1"
 #define DISCORD_URL L"https://discord.gg/crHBr2Bgfw"
 #define DEFAULT_UPDATE_URL L"https://raw.githubusercontent.com/supakops/cs-ops/main/release/manifest.txt"
 #define MAX_FILES 2048
