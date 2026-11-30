@@ -1,0 +1,24 @@
+1 ICON "cstest.ico"
+1 VERSIONINFO
+FILEVERSION 1,6,0,0
+PRODUCTVERSION 1,6,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Counter-Strike: ONE POINT SIX - launcher"
+      VALUE "ProductName", "Counter-Strike: ONE POINT SIX"
+      VALUE "FileVersion", "1.6.0"
+      VALUE "ProductVersion", "1.6.0"
+      VALUE "OriginalFilename", "CSOPS.exe"
+      VALUE "InternalName", "CSOPS"
+      VALUE "CompanyName", "CS:OPS project"
+      VALUE "LegalCopyright", "CS:OPS project, MIT License"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END
