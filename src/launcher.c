@@ -156,6 +156,16 @@ static struct
 /* ======================================================================= */
 static int g_fr; /* 1 = French: launcher texts and the game (-language french) */
 
+/* Smart App Control (Windows 11) blocks programs it does not know yet: the game files are not signed */
+#define SAC_TEXT_EN L"Windows did not let the game start: Smart App Control, a Windows 11 protection, blocks programs it does not know yet, and the CS:OPS game files are not signed yet.\r\n\r\n" \
+	L"To play, choose Off in the Smart App Control settings, then click PLAY again. Windows has no exception list for it: it is on or off for every program.\r\n\r\n" \
+	L"On an up-to-date Windows 11 (April 2026 update or later) you can turn it back on there at any time. On older versions, turning it off is permanent unless Windows is reset.\r\n\r\n" \
+	L"Open the Smart App Control settings now?"
+#define SAC_TEXT_FR L"Windows n'a pas laissé le jeu démarrer : Smart App Control, une protection de Windows 11, bloque les programmes qu'il ne connaît pas encore, et les fichiers du jeu CS:OPS ne sont pas encore signés.\r\n\r\n" \
+	L"Pour jouer, choisissez Désactivé dans les paramètres de Smart App Control, puis cliquez à nouveau sur JOUER. Windows ne propose pas de liste d'exceptions : la protection est active ou non pour tous les programmes.\r\n\r\n" \
+	L"Avec Windows 11 à jour (mise à jour d'avril 2026 ou plus récente), vous pourrez la réactiver au même endroit à tout moment. Sur les versions plus anciennes, la désactivation est définitive, sauf en réinitialisant Windows.\r\n\r\n" \
+	L"Ouvrir les paramètres de Smart App Control maintenant ?"
+
 static const wchar_t *const LANG_FR[][2] = {
 	{ L"PLAY", L"JOUER" },
 	{ L"Join our Discord", L"Rejoindre notre Discord" },
@@ -192,6 +202,10 @@ static const wchar_t *const LANG_FR[][2] = {
 	{ L"The game is already running.", L"Le jeu est déjà lancé." },
 	{ L"Could not start the game.", L"Impossible de lancer le jeu." },
 	{ L"See launcher.log.", L"Voir launcher.log." },
+	{ L"Windows blocked the game (Smart App Control).", L"Windows a bloqué le jeu (Smart App Control)." },
+	{ L"Click PLAY again once it is allowed.", L"Cliquez à nouveau sur JOUER une fois autorisé." },
+	{ L"Windows blocked the game", L"Windows a bloqué le jeu" },
+	{ SAC_TEXT_EN, SAC_TEXT_FR },
 	{ L"Starting the game...", L"Lancement du jeu..." },
 	{ L"Logs saved to your desktop.", L"Logs enregistrés sur votre bureau." },
 	{ L"Post the .zip in #bug-reports on our Discord (or a GitHub issue) and describe the problem.", L"Postez le .zip dans #bug-reports sur notre Discord (ou dans une issue GitHub) et décrivez le problème." },
@@ -1210,6 +1224,14 @@ static void StartWorker( void )
 /* ======================================================================= */
 /* play                                                                    */
 /* ======================================================================= */
+static DWORD g_startErr; /* last CreateProcess error of StartIn */
+
+/* errors of Windows application control (Smart App Control / App Control for Business) */
+static int AppControlBlocked( DWORD e )
+{
+	return e == 4551 /* ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION */ || ( e >= 4555 && e <= 4560 ) /* reputation */;
+}
+
 static int StartIn( const wchar_t *exe, const wchar_t *args )
 {
 	STARTUPINFOW si = { sizeof( si ) };
@@ -1221,7 +1243,8 @@ static int StartIn( const wchar_t *exe, const wchar_t *args )
 	swprintf( cmd, MAX_PATH * 3, L"\"%ls\" %ls", path, args ? args : L"" );
 	if( !CreateProcessW( path, cmd, NULL, NULL, FALSE, 0, NULL, g_game, &si, &pi ))
 	{
-		LogLine( L"cannot start: %ls (error %lu)", exe, GetLastError( ));
+		g_startErr = GetLastError( );
+		LogLine( L"cannot start: %ls (error %lu)", exe, g_startErr );
 		return 0;
 	}
 	CloseHandle( pi.hThread );
@@ -1272,8 +1295,24 @@ static int Play( void )
 	ApplyPendingDevFiles( );
 	if( !ProcessRunning( L"steam.exe", 0 ))
 		ShellExecuteW( NULL, L"open", L"steam://open/minigameslist", NULL, NULL, SW_SHOWMINNOACTIVE );
-	StartIn( L"steam-broker.exe", NULL );
-	if( !StartIn( L"xash3d.exe", g_fr ? L"-game cstrike -dll dlls/yapb.dll -log -language french" : L"-game cstrike -dll dlls/yapb.dll -log -language english" ))
+	g_startErr = 0;
+	const int broker = StartIn( L"steam-broker.exe", NULL );
+	const DWORD brokerErr = broker ? 0 : g_startErr;
+	g_startErr = 0;
+	const int game = StartIn( L"xash3d.exe", g_fr ? L"-game cstrike -dll dlls/yapb.dll -log -language french" : L"-game cstrike -dll dlls/yapb.dll -log -language english" );
+	if(( !game && AppControlBlocked( g_startErr )) || AppControlBlocked( brokerErr ))
+	{
+		/* Smart App Control: explain, and open its settings page if the player wants */
+		SetStatus( ST_ERROR, -1, L"Windows blocked the game (Smart App Control).", L"Click PLAY again once it is allowed." );
+		LogLine( L"blocked by Windows application control (Smart App Control)" );
+		if( MessageBoxW( g_wnd, T( SAC_TEXT_EN ), T( L"Windows blocked the game" ), MB_ICONWARNING | MB_YESNO ) == IDYES )
+		{
+			if( (INT_PTR)ShellExecuteW( NULL, L"open", L"windowsdefender://smartapp/", NULL, NULL, SW_SHOWNORMAL ) <= 32 )
+				ShellExecuteW( NULL, L"open", L"windowsdefender://appbrowser/", NULL, NULL, SW_SHOWNORMAL );
+		}
+		return 0;
+	}
+	if( !game )
 	{
 		SetStatus( ST_ERROR, -1, L"Could not start the game.", L"See launcher.log." );
 		return 0;
