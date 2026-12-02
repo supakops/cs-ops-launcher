@@ -1,6 +1,6 @@
 # Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+The builds are **not code-signed yet**. This policy describes how they will be signed once a certificate is available (for example through the [SignPath Foundation](https://signpath.org) program).
 
 ## What is signed
 

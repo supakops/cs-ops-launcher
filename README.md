@@ -12,7 +12,7 @@ Launcher of [Counter-Strike: ONE POINT SIX (CS:OPS)](https://github.com/supakops
 
 Get `CSOPS.exe` from the [latest CS:OPS release](https://github.com/supakops/cs-ops/releases/latest) and put it in an empty folder (not inside your Steam folder). Requirements: Windows 10 or 11 (64-bit), Steam running and signed in, Counter-Strike in your Steam library.
 
-**[Code signing policy](CODE_SIGNING.md)** — free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+**[Code signing policy](CODE_SIGNING.md)** — the builds are not code-signed yet; the policy below applies once they are.
 
 ## Uninstall
 
