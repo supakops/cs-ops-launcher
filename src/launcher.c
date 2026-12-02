@@ -42,7 +42,7 @@
 #include <wchar.h>
 #include <stdarg.h>
 
-#define LAUNCHER_VERSION L"1.6.1"
+#define LAUNCHER_VERSION L"1.6.2"
 #define DISCORD_URL L"https://discord.gg/crHBr2Bgfw"
 #define DEFAULT_UPDATE_URL L"https://raw.githubusercontent.com/supakops/cs-ops/main/release/manifest.txt"
 #define MAX_FILES 2048
@@ -734,12 +734,15 @@ static void WriteWhatsNew( const char *v, const char *notes )
 
 /* release notes of the last manifest read, in both languages */
 static char g_notesVer[80], g_notesEn[6000], g_notesFr[6000];
+/* release notes panel: scroll position and heights, in pixels */
+static int g_notesScroll, g_notesH, g_notesView; /* pixels */
 
 static void ApplyNotesLanguage( void )
 {
 	const char *n = ( g_fr && g_notesFr[0] ) ? g_notesFr : g_notesEn;
 	EnterCriticalSection( &ui.cs );
 	Utf8ToWide( n, ui.notes, 6000 );
+	g_notesScroll = 0;
 	LeaveCriticalSection( &ui.cs );
 }
 
@@ -1603,6 +1606,17 @@ static HFONT MakeFont( int px, int weight )
 	return CreateFontW( -S( px ), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI" );
 }
 
+/* release notes panel: scrolled by the wheel or its scroll bar when the notes are longer than the panel */
+static int g_notesDrag = 0, g_notesDragY0, g_notesDragS0;
+static RECT g_notesBar; /* scroll bar track, client coordinates (empty when not needed) */
+
+static void NotesClamp( void )
+{
+	int m = g_notesH - g_notesView;
+	if( g_notesScroll > m ) g_notesScroll = m;
+	if( g_notesScroll < 0 ) g_notesScroll = 0;
+}
+
 static void Fill( HDC dc, int x, int y, int w, int h, COLORREF c )
 {
 	RECT r = { x, y, x + w, y + h };
@@ -1721,8 +1735,34 @@ static void Paint( HWND h )
 	Fill( dc, S( 36 ), S( 110 ), S( 500 ), S( 328 ), C_PANEL );
 	Fill( dc, S( 36 ), S( 110 ), S( 500 ), S( 2 ), C_ACCENT );
 	Text( dc, g_fSmall, C_MUTED, (RECT){ S( 56 ), S( 122 ), S( 520 ), S( 146 ) }, T( L"WHAT'S NEW" ), DT_LEFT | DT_SINGLELINE );
-	Text( dc, g_fBody, C_TEXT, (RECT){ S( 56 ), S( 152 ), S( 516 ), S( 428 ) },
-		notes[0] ? notes : T( L"Release notes will show up here after the first update." ), DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS );
+	{
+		const wchar_t *nt = notes[0] ? notes : T( L"Release notes will show up here after the first update." );
+		RECT area = { S( 56 ), S( 152 ), S( 506 ), S( 428 ) };
+		RECT calc = { 0, 0, area.right - area.left, 0 };
+		SelectObject( dc, g_fBody );
+		DrawTextW( dc, nt, -1, &calc, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT );
+		g_notesH = calc.bottom;
+		g_notesView = area.bottom - area.top;
+		NotesClamp( );
+
+		int saved = SaveDC( dc );
+		IntersectClipRect( dc, area.left, area.top, area.right, area.bottom );
+		Text( dc, g_fBody, C_TEXT, (RECT){ area.left, area.top - g_notesScroll, area.right, area.top - g_notesScroll + g_notesH + S( 4 ) }, nt, DT_LEFT | DT_WORDBREAK );
+		RestoreDC( dc, saved );
+
+		if( g_notesH > g_notesView )
+		{
+			g_notesBar = (RECT){ S( 516 ), area.top, S( 520 ), area.bottom };
+			const int th = area.bottom - area.top;
+			int kh = th * g_notesView / g_notesH;
+			if( kh < S( 30 )) kh = S( 30 );
+			const int ky = area.top + ( th - kh ) * g_notesScroll / ( g_notesH - g_notesView );
+			Fill( dc, g_notesBar.left, area.top, S( 4 ), th, RGB( 44, 54, 66 ));
+			Fill( dc, g_notesBar.left, ky, S( 4 ), kh, g_notesDrag ? C_TEXT : C_ACCENT );
+		}
+		else
+			SetRectEmpty( &g_notesBar );
+	}
 
 	/* buttons */
 	static const wchar_t *labels[B_COUNT] = { L"PLAY", L"Join our Discord", L"Rules", L"Bug report logs", L"Game folder", L"Clean downloaded content", L"Check for updates" };
@@ -2006,8 +2046,27 @@ static LRESULT CALLBACK WndProc( HWND h, UINT msg, WPARAM wp, LPARAM lp )
 		return 0;
 	case WM_ERASEBKGND:
 		return 1;
+	case WM_MOUSEWHEEL:
+		if( g_notesH > g_notesView )
+		{
+			g_notesScroll -= GET_WHEEL_DELTA_WPARAM( wp ) * S( 60 ) / WHEEL_DELTA;
+			NotesClamp( );
+			InvalidateRect( h, NULL, FALSE );
+		}
+		return 0;
 	case WM_MOUSEMOVE:
 	{
+		if( g_notesDrag )
+		{
+			const int th = g_notesBar.bottom - g_notesBar.top;
+			int kh = th * g_notesView / ( g_notesH ? g_notesH : 1 );
+			if( kh < S( 30 )) kh = S( 30 );
+			if( th > kh )
+				g_notesScroll = g_notesDragS0 + ( (short)HIWORD( lp ) - g_notesDragY0 ) * ( g_notesH - g_notesView ) / ( th - kh );
+			NotesClamp( );
+			InvalidateRect( h, NULL, FALSE );
+			return 0;
+		}
 		int hot = HitTest( (short)LOWORD( lp ), (short)HIWORD( lp ));
 		if( hot != g_hot )
 		{
@@ -2031,16 +2090,52 @@ static LRESULT CALLBACK WndProc( HWND h, UINT msg, WPARAM wp, LPARAM lp )
 		InvalidateRect( h, NULL, FALSE );
 		return 0;
 	case WM_LBUTTONDOWN:
-		g_down = HitTest( (short)LOWORD( lp ), (short)HIWORD( lp ));
+	{
+		const int x = (short)LOWORD( lp ), y = (short)HIWORD( lp );
+		if( !IsRectEmpty( &g_notesBar ) && x >= g_notesBar.left - S( 8 ) && x < g_notesBar.right + S( 8 ) && y >= g_notesBar.top && y < g_notesBar.bottom )
+		{
+			const int th = g_notesBar.bottom - g_notesBar.top;
+			int kh = th * g_notesView / ( g_notesH ? g_notesH : 1 );
+			if( kh < S( 30 )) kh = S( 30 );
+			const int ky = g_notesBar.top + ( th - kh ) * g_notesScroll / ( g_notesH - g_notesView );
+			if(( y < ky || y >= ky + kh ) && th > kh )
+			{
+				/* click on the track: jump there */
+				g_notesScroll = ( y - g_notesBar.top - kh / 2 ) * ( g_notesH - g_notesView ) / ( th - kh );
+				NotesClamp( );
+			}
+			g_notesDrag = 1;
+			g_notesDragY0 = y;
+			g_notesDragS0 = g_notesScroll;
+			SetCapture( h );
+			InvalidateRect( h, NULL, FALSE );
+			return 0;
+		}
+		g_down = HitTest( x, y );
 		return 0;
+	}
 	case WM_LBUTTONUP:
 	{
+		if( g_notesDrag )
+		{
+			g_notesDrag = 0;
+			ReleaseCapture( );
+			InvalidateRect( h, NULL, FALSE );
+			return 0;
+		}
 		int b = HitTest( (short)LOWORD( lp ), (short)HIWORD( lp ));
 		if( b >= 0 && b == g_down && ButtonEnabled( b ))
 			Click( b );
 		g_down = -1;
 		return 0;
 	}
+	case WM_CAPTURECHANGED:
+		if( g_notesDrag )
+		{
+			g_notesDrag = 0;
+			InvalidateRect( h, NULL, FALSE );
+		}
+		return 0;
 	case WM_TIMER:
 		if( wp == 1 )
 		{
