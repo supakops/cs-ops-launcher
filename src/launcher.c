@@ -42,7 +42,7 @@
 #include <wchar.h>
 #include <stdarg.h>
 
-#define LAUNCHER_VERSION L"1.6.2"
+#define LAUNCHER_VERSION L"1.6.3"
 #define DISCORD_URL L"https://discord.gg/crHBr2Bgfw"
 #define DEFAULT_UPDATE_URL L"https://raw.githubusercontent.com/supakops/cs-ops/main/release/manifest.txt"
 #define MAX_FILES 2048
@@ -217,6 +217,9 @@ static const wchar_t *const LANG_FR[][2] = {
 	{ L"There is no downloaded content to clean.", L"Il n'y a aucun contenu téléchargé à nettoyer." },
 	{ L"Delete %lld file(s) (%.1f MB) downloaded from community servers?\n\nMaps, models, sounds and sprays from servers you joined. They will be downloaded again when you join a server that uses them.",
 	  L"Supprimer %lld fichier(s) (%.1f Mo) téléchargés depuis les serveurs communautaires ?\n\nCartes, modèles, sons et graffitis des serveurs rejoints. Ils seront retéléchargés si vous rejoignez un serveur qui les utilise." },
+	{ L"CS:OPS installs the game next to CSOPS.exe, so it must be alone in an empty folder.\r\n\r\nThis folder already contains other files:\r\n%ls\r\n\r\nCreate an empty folder (for example C:\\Games\\CS-OPS), move CSOPS.exe into it, then start it from there.",
+	  L"CS:OPS installe le jeu à côté de CSOPS.exe : il doit donc être seul dans un dossier vide.\r\n\r\nCe dossier contient déjà d'autres fichiers :\r\n%ls\r\n\r\nCréez un dossier vide (par exemple C:\\Jeux\\CS-OPS), déplacez-y CSOPS.exe, puis lancez-le depuis ce dossier." },
+	{ L"Choose an empty folder", L"Choisissez un dossier vide" },
 	{ L"Done, but %d item(s) could not be removed (in use or protected).", L"Terminé, mais %d élément(s) n'ont pas pu être supprimés (utilisés ou protégés)." },
 	{ L"Done: %.1f MB freed.", L"Terminé : %.1f Mo libérés." },
 	{ L"CS:OPS - Beta rules", L"CS:OPS - Règles de la bêta" },
@@ -777,6 +780,40 @@ static int IsHalfLifeDir( const wchar_t *dir )
 static int GameInstalled( void )
 {
 	return IsHalfLifeDir( g_game );
+}
+
+/* before the first install: the folder of CSOPS.exe must hold nothing else than the launcher's
+   own files (its log, settings, an interrupted install in "game"), hidden system files apart */
+static int RootFolderIsEmpty( void )
+{
+	static const wchar_t *own[] = { L"launcher.log", L"launcher.cfg", L"csops_settings.txt", L"game" };
+	const wchar_t *selfName = wcsrchr( g_self, L'\\' ) ? wcsrchr( g_self, L'\\' ) + 1 : g_self;
+	wchar_t pat[MAX_PATH], old[MAX_PATH];
+	WIN32_FIND_DATAW fd;
+	swprintf( pat, MAX_PATH, L"%ls\\*", g_root );
+	swprintf( old, MAX_PATH, L"%ls.old", selfName );
+	HANDLE h = FindFirstFileW( pat, &fd );
+	if( h == INVALID_HANDLE_VALUE )
+		return 1;
+	int empty = 1;
+	do
+	{
+		const wchar_t *n = fd.cFileName;
+		if( !wcscmp( n, L"." ) || !wcscmp( n, L".." ))
+			continue;
+		if(( fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN ) && ( fd.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM ))
+			continue; /* desktop.ini... */
+		if( !_wcsicmp( n, selfName ) || !_wcsicmp( n, old ))
+			continue;
+		int known = 0;
+		for( size_t i = 0; i < sizeof( own ) / sizeof( own[0] ); i++ )
+			if( !_wcsicmp( n, own[i] ))
+				known = 1;
+		if( !known )
+			empty = 0;
+	} while( empty && FindNextFileW( h, &fd ));
+	FindClose( h );
+	return empty;
 }
 
 static void FixSlashes( wchar_t *s )
@@ -2189,6 +2226,17 @@ int WINAPI wWinMain( HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show )
 		DeleteFileW( old );
 	}
 	LogLine( L"launcher %ls started (%ls)", LAUNCHER_VERSION, g_root );
+
+	/* first start: the game is installed next to the launcher, which must be in an empty folder */
+	if( !GameInstalled( ) && !RootFolderIsEmpty( ))
+	{
+		wchar_t msg[2048];
+		swprintf( msg, 2048, T( L"CS:OPS installs the game next to CSOPS.exe, so it must be alone in an empty folder.\r\n\r\nThis folder already contains other files:\r\n%ls\r\n\r\nCreate an empty folder (for example C:\\Games\\CS-OPS), move CSOPS.exe into it, then start it from there." ), g_root );
+		LogLine( L"not installed: the folder is not empty" );
+		MessageBoxW( NULL, msg, T( L"Choose an empty folder" ), MB_ICONWARNING | MB_OK );
+		if( mutex ) CloseHandle( mutex );
+		return 0;
+	}
 
 	{
 		HDC sdc = GetDC( NULL );
